@@ -20,20 +20,58 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Estrai il progetto
-        run: unzip -oq SocialCam.zip
+      - name: Trova ed estrai il progetto
+        run: |
+          echo "File nel repository:"; ls -la
+          # Accetta qualunque nome: SocialCam.zip, SocialCam (1).zip, ecc.
+          ZIP=$(ls -1 *.zip 2>/dev/null | sort | tail -n1)
+          if [ -z "$ZIP" ]; then
+            echo "::error::Nessun file .zip trovato. Carica SocialCam.zip nella pagina principale del repository."
+            exit 1
+          fi
+          echo "Uso: $ZIP"
+          rm -rf sorgente && mkdir sorgente
+          unzip -oq "$ZIP" -d sorgente
+          GRADLEW=$(find sorgente -name gradlew -type f | head -n1)
+          if [ -z "$GRADLEW" ]; then
+            echo "::error::Lo zip non contiene il progetto (manca gradlew)."
+            exit 1
+          fi
+          echo "PROJ=$(dirname "$GRADLEW")" >> "$GITHUB_ENV"
+
+      - name: Usa un server di download alternativo
+        run: |
+          # Mirror di Maven Central ospitato da Google: evita gli errori 429 "Too Many Requests"
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/mirror.gradle <<'GRADLE'
+          def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url mirrorUrl }
+              }
+              settings.dependencyResolutionManagement.repositories {
+                  maven { url mirrorUrl }
+              }
+          }
+          GRADLE
 
       - name: Compila l'app
-        working-directory: SocialCam
         run: |
+          cd "$PROJ"
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          # Fino a 3 tentativi: se un server è momentaneamente sovraccarico, riprova
+          for i in 1 2 3; do
+            if ./gradlew assembleDebug --no-daemon --stacktrace; then exit 0; fi
+            echo "Tentativo $i fallito, riprovo tra 30 secondi..."
+            sleep 30
+          done
+          exit 1
 
       - name: Pubblica l'APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp SocialCam/app/build/outputs/apk/debug/app-debug.apk SocialCam.apk
+          cp "$PROJ/app/build/outputs/apk/debug/app-debug.apk" SocialCam.apk
           gh release create "build-${{ github.run_number }}" SocialCam.apk \
             --title "SocialCam ${{ github.run_number }}" \
             --notes "Apri questa pagina dal telefono e tocca SocialCam.apk per scaricarla."
