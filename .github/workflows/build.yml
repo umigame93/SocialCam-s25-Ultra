@@ -1,0 +1,39 @@
+name: Crea APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Estrai il progetto
+        run: unzip -oq SocialCam.zip
+
+      - name: Compila l'app
+        working-directory: SocialCam
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Pubblica l'APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp SocialCam/app/build/outputs/apk/debug/app-debug.apk SocialCam.apk
+          gh release create "build-${{ github.run_number }}" SocialCam.apk \
+            --title "SocialCam ${{ github.run_number }}" \
+            --notes "Apri questa pagina dal telefono e tocca SocialCam.apk per scaricarla."
